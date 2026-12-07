@@ -1,0 +1,3 @@
+---
+bugfixes:
+  - ini_files - leave missing files absent when all requested options have state=absent, including in check and diff mode.

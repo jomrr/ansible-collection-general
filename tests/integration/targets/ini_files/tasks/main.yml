@@ -20,6 +20,11 @@
           - {section: service, option: port, value: '8443'}
           - {section: service, option: obsolete, state: absent}
           - {section: added, option: enabled, value: 'yes'}
+      - path: "{{ ini_directory.path }}/absent-only.local"
+        mode: '0640'
+        backup: true
+        options:
+          - {section: Definition, option: actioncheck, state: absent}
       - path: "{{ ini_directory.path }}/new.ini"
         mode: '0600'
         diff: false
@@ -119,6 +124,11 @@
           - "{{ ini_directory.path }}/spaced.ini"
       register: ini_contents
 
+    - name: Check that removing an option did not create its file
+      ansible.builtin.stat:
+        path: "{{ ini_directory.path }}/absent-only.local"
+      register: ini_absent_only
+
     - name: Assert reference compatibility, predictions and backups
       ansible.builtin.assert:
         that:
@@ -126,11 +136,13 @@
           - ini_compatible.diff is not defined
           - ini_before.content == ini_after_prediction.content
           - not ini_absent.stat.exists
+          - not ini_absent_only.stat.exists
           - ini_predicted.backups is not defined
           - ini_predicted.paths == ini_applied.paths
           - ini_predicted.options == ini_applied.options
           - ini_predicted.diff == ini_applied.diff
-          - ini_applied.paths | length == 3
+          - ini_applied.paths == [ini_directory.path ~ '/spaced.ini', ini_directory.path ~ '/compact.ini', ini_directory.path ~ '/new.ini']
+          - (ini_directory.path ~ '/absent-only.local') not in ini_applied.backups
           - ini_applied.options[ini_directory.path ~ '/spaced.ini'] | length == 3
           - ini_applied.diff | length == 2
           - "'https://example.invalid' not in (ini_applied.diff | string)"

@@ -135,7 +135,9 @@ options:
         type: bool
         default: false
       create:
-        description: Create missing files. If false, a missing file fails.
+        description:
+          - Allow missing files to be created. Removing options alone leaves a missing file absent.
+          - If false, a missing file fails.
         type: bool
         default: true
       backup:

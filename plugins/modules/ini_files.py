@@ -161,6 +161,9 @@ def main() -> None:
         try:
             before = read_file(path)
             after, changed_options = _desired(item, before)
+            # All requested removals are already satisfied when the file is absent.
+            if before is None and item["options"] and not changed_options:
+                continue
             result = converge_file(module, item, path, before, after)
             if result.changed:
                 paths.append(path)
