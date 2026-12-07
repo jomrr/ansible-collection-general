@@ -71,3 +71,13 @@ releases:
     fragments:
       - write_files_permissions.yml
     release_date: '2026-11-21'
+  1.4.0:
+    changes:
+      bugfixes:
+        - write_files - reject non-regular destination files before reading them.
+      minor_changes:
+        - write_files - add per-file opt-in content and attribute diffs, including
+          check mode and binary change notices.
+    fragments:
+      - write_files_diff.yml
+    release_date: '2026-12-07'

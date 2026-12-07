@@ -1,8 +1,21 @@
 ===============================
-jomrr.general 1.3 Release Notes
+jomrr.general 1.4 Release Notes
 ===============================
 
 .. contents:: Topics
+
+v1.4.0
+======
+
+Minor Changes
+-------------
+
+- write_files - add per-file opt-in content and attribute diffs, including check mode and binary change notices.
+
+Bugfixes
+--------
+
+- write_files - reject non-regular destination files before reading them.
 
 v1.3.0
 ======

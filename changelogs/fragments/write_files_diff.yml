@@ -1,5 +1,0 @@
----
-minor_changes:
-  - write_files - add per-file opt-in content and attribute diffs, including check mode and binary change notices.
-bugfixes:
-  - write_files - reject non-regular destination files before reading them.
