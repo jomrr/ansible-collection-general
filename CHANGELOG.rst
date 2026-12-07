@@ -4,6 +4,14 @@ jomrr.general 1.5 Release Notes
 
 .. contents:: Topics
 
+v1.5.1
+======
+
+Bugfixes
+--------
+
+- ini_files - leave missing files absent when all requested options have state=absent, including in check and diff mode.
+
 v1.5.0
 ======
 
