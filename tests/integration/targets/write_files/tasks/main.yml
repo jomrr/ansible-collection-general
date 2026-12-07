@@ -56,6 +56,65 @@
         src: "{{ batch_write_directory.path }}/binary.der"
       register: batch_write_binary
 
+    - name: Predict creation with force disabled
+      jomrr.general.write_files:
+        files: &batch_create_only
+          - path: "{{ batch_write_directory.path }}/create-only"
+            content: "{{ 'initial contents' | b64encode }}"
+            mode: '0600'
+            force: false
+      check_mode: true
+      register: batch_create_only_check
+
+    - name: Inspect the predicted new file
+      ansible.builtin.stat:
+        path: "{{ batch_write_directory.path }}/create-only"
+      register: batch_create_only_absent
+
+    - name: Create the missing file with force disabled
+      jomrr.general.write_files:
+        files: *batch_create_only
+      register: batch_create_only_created
+
+    - name: Leave existing content and attributes unchanged with force disabled
+      jomrr.general.write_files:
+        files:
+          - path: "{{ batch_write_directory.path }}/create-only"
+            content: "{{ 'different contents' | b64encode }}"
+            mode: '0644'
+            force: false
+            backup: true
+            validate: /bin/false %s
+            diff: true
+      check_mode: "{{ item }}"
+      diff: true
+      loop: [true, false]
+      register: batch_create_only_skipped
+
+    - name: Read the retained content independently
+      ansible.builtin.slurp:
+        src: "{{ batch_write_directory.path }}/create-only"
+      register: batch_create_only_content
+
+    - name: Inspect the retained permissions
+      ansible.builtin.stat:
+        path: "{{ batch_write_directory.path }}/create-only"
+      register: batch_create_only_after
+
+    - name: Verify create-only behavior and skipped operations
+      ansible.builtin.assert:
+        that:
+          - batch_create_only_check.changed
+          - not batch_create_only_absent.stat.exists
+          - batch_create_only_created.changed
+          - batch_create_only_content.content == ('initial contents' | b64encode)
+          - batch_create_only_after.stat.mode == '0600'
+          - not item.changed
+          - item.paths == []
+          - item.backups is not defined
+          - item.diff is not defined
+      loop: "{{ batch_create_only_skipped.results }}"
+
     - name: Add a named POSIX ACL entry
       ansible.builtin.command:
         argv: [setfacl, '-m', 'u:12345:r--', "{{ batch_write_directory.path }}/binary.der"]

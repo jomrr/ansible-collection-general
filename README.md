@@ -47,6 +47,12 @@ ansible-galaxy collection install jomrr.general
 | [`jomrr.general.slurp_files`](plugins/modules/slurp_files.py) | n/a (read) | yes | Read multiple files as base64 in one call |
 | [`jomrr.general.write_files`](plugins/modules/write_files.py) | True | yes | Write multiple base64-encoded files in one call |
 
+### Documentation Fragments
+
+| Name | idempotent | check_mode | Description |
+| ---- | ---------- | ---------- | ----------- |
+| [`jomrr.general.batch_file`](plugins/doc_fragments/batch_file.py) | n/a | n/a | Static batch-file schemas; Ansible does not merge nested suboptions deeply. |
+
 ### Filter Plugins
 
 | Name | idempotent | check_mode | Description |
@@ -63,8 +69,15 @@ ansible-galaxy collection install jomrr.general
 
 `jomrr.general.slurp_files` reads a list of paths in one module call and returns
 a `content` mapping from absolute paths to base64-encoded bytes.
+Missing files fail by default. With `skip_missing: true`, they are omitted from
+`content` and listed as absolute paths in `missing`. Permission errors and
+non-regular files still fail.
 `jomrr.general.write_files` writes a list of `path` and base64 `content` pairs
 in one call, returning the changed `paths`. Both handle binary files.
+
+`force` defaults to `true` per file. Set `force: false` to create only missing
+files; existing regular files are left untouched, including attributes, and
+produce no backup, validation or diff. This also applies in check mode.
 
 Writes compare bytes before atomically replacing a file. Destination directories
 must already exist. New files use the default SELinux context and, when both

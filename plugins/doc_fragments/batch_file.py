@@ -32,6 +32,15 @@ options:
         description: Base64-encoded bytes. This value is masked in module diagnostics.
         type: str
         required: true
+      force:
+        description:
+          - Replace existing contents when different. Defaults to V(true).
+          - With V(false), only missing files are created. Existing regular files are
+            left unchanged, including attributes, without backups, validation or diffs.
+          - Destination symlinks and non-regular files are still rejected.
+        type: bool
+        default: true
+        version_added: 1.5.0
       diff:
         description:
           - Include content and enforced attribute changes when the task runs in diff mode.

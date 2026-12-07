@@ -55,6 +55,24 @@
           - >-
             batch_read_missing.msg == batch_read_directory.path + '/missing: No such file or directory'
           - batch_read_missing.content is not defined
+    - name: Skip missing files while reading the existing file
+      jomrr.general.slurp_files:
+        paths:
+          - "{{ batch_read_directory.path }}/binary.der"
+          - "{{ batch_read_directory.path }}/missing"
+        skip_missing: true
+      check_mode: "{{ item }}"
+      loop: [true, false]
+      register: batch_read_skipped
+
+    - name: Verify missing paths are separate from returned content
+      ansible.builtin.assert:
+        that:
+          - not item.changed
+          - >-
+            item.content == {batch_read_directory.path + '/binary.der': 'MAgCAQEEAwD/gA=='}
+          - item.missing == [batch_read_directory.path + '/missing']
+      loop: "{{ batch_read_skipped.results }}"
   always:
     - name: Remove batch-read test directory
       ansible.builtin.file:

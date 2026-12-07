@@ -39,26 +39,100 @@ class BatchFileTests(FileModuleTestCase):
             )
 
     def test_slurp_failure_omits_partial_contents(self) -> None:
-        """A later missing file fails with strerror and no earlier file contents."""
+        """Skip missing paths only when requested; otherwise omit partial contents."""
         self.path.write_bytes(self.data)
         missing = self.directory / "missing"
-        result = run_module(slurp_files.main, {"paths": [str(self.path), str(missing)]})
-        self.assertTrue(result["failed"])
-        self.assertEqual(result["msg"], f"{missing}: {os.strerror(errno.ENOENT)}")
-        self.assertNotIn("content", result)
-        self.assert_redacted(result)
+        for check in (False, True):
+            arguments = {
+                "paths": [str(self.path), os.path.relpath(missing)],
+                "_ansible_check_mode": check,
+            }
+            result = run_module(slurp_files.main, arguments)
+            self.assertTrue(result["failed"])
+            self.assertEqual(result["msg"], f"{missing}: {os.strerror(errno.ENOENT)}")
+            self.assertNotIn("content", result)
+            self.assert_redacted(result)
+            skipped = run_module(slurp_files.main, {**arguments, "skip_missing": True})
+            self.assertFalse(skipped["changed"])
+            self.assertEqual(skipped["content"], {str(self.path): self.encoded})
+            self.assertEqual(skipped["missing"], [str(missing)])
 
     def test_slurp_denied_read(self) -> None:
-        """Permission errors retain their meaning without returning file contents."""
-        with patch(
-            "ansible_collections.jomrr.general.plugins.modules.slurp_files.open",
-            side_effect=PermissionError(errno.EACCES, os.strerror(errno.EACCES)),
-            create=True,
-        ):
-            result = run_module(slurp_files.main, {"paths": [str(self.path)]})
-        self.assertTrue(result["failed"])
-        self.assertEqual(result["msg"], f"{self.path}: {os.strerror(errno.EACCES)}")
-        self.assertNotIn("content", result)
+        """Skipping missing paths never hides permission errors or returns contents."""
+        self.path.write_bytes(self.data)
+        for skip_missing in (False, True):
+            with patch(
+                "ansible_collections.jomrr.general.plugins.modules.slurp_files.open",
+                side_effect=PermissionError(errno.EACCES, os.strerror(errno.EACCES)),
+                create=True,
+            ):
+                result = run_module(
+                    slurp_files.main,
+                    {
+                        "paths": [str(self.path)],
+                        "skip_missing": skip_missing,
+                    },
+                )
+            self.assertTrue(result["failed"])
+            self.assertEqual(result["msg"], f"{self.path}: {os.strerror(errno.EACCES)}")
+            self.assertNotIn("content", result)
+
+    def test_slurp_nonregular_files(self) -> None:
+        """Reject directories and FIFOs before opening, even with skip_missing."""
+        directory = self.directory / "directory"
+        directory.mkdir()
+        os.mkfifo(self.path)
+        for path in (directory, self.path):
+            for skip_missing in (False, True):
+                result = run_module(
+                    slurp_files.main,
+                    {
+                        "paths": [str(path)],
+                        "skip_missing": skip_missing,
+                    },
+                )
+                self.assertTrue(result["failed"])
+                self.assertEqual(result["msg"], f"{path}: not a regular file")
+                self.assertNotIn("content", result)
+
+    def test_force_false_creates_only_missing_files(self) -> None:
+        """Create missing files and leave existing content and attributes alone."""
+        for check in (True, False):
+            result = self.write(force=False, mode="0600", check=check)
+            self.assertTrue(result["changed"])
+            self.assertEqual(self.path.exists(), not check)
+            if not check:
+                self.assertEqual(self.path.read_bytes(), self.data)
+                self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+            self.path.write_bytes(b"existing contents")
+            self.path.chmod(0o600)
+            before = self.path.stat()
+            with patch(
+                "ansible_collections.jomrr.general.plugins.module_utils."
+                "_batch_files.open",
+                side_effect=AssertionError("Existing contents must not be read"),
+                create=True,
+            ):
+                skipped = self.write(
+                    force=False,
+                    mode="0644",
+                    owner="nonexistent-batch-user",
+                    group="nonexistent-batch-group",
+                    backup=True,
+                    validate="/bin/false %s",
+                    diff=True,
+                    task_diff=True,
+                    check=check,
+                )
+            self.assertNotIn("failed", skipped)
+            self.assertFalse(skipped["changed"])
+            self.assertEqual(skipped["paths"], [])
+            self.assertNotIn("diff", skipped)
+            self.assertNotIn("backups", skipped)
+            self.assertEqual(self.path.stat(), before)
+            self.assertEqual(self.path.read_bytes(), b"existing contents")
+            self.assertEqual(list(self.directory.iterdir()), [self.path])
+            self.path.unlink()
 
     def test_empty_batches(self) -> None:
         """An empty batch is a successful no-op."""
@@ -226,8 +300,13 @@ class BatchFileTests(FileModuleTestCase):
         target = self.directory / "target"
         target.write_bytes(self.data)
         self.path.symlink_to(target)
-        for check in (False, True):
-            result = self.write(check=check)
+        for check, force in (
+            (False, True),
+            (True, True),
+            (False, False),
+            (True, False),
+        ):
+            result = self.write(check=check, force=force)
             self.assertTrue(result["failed"])
             self.assertEqual(result["msg"], f"{self.path}: is a symbolic link")
             self.assertTrue(self.path.is_symlink())

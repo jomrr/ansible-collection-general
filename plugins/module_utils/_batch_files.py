@@ -125,13 +125,24 @@ def _attribute_diff(path: str, item: FileOptions, exists: bool) -> AttributeDiff
     )
 
 
-def read_file(path: str) -> bytes | None:
-    """Read an existing file; only absence is treated as new content."""
-    if os.path.islink(path):
+def regular_file_exists(path: str, *, follow_symlinks: bool = False) -> bool:
+    """Check file type without reading contents; only absence returns false."""
+    if not follow_symlinks and os.path.islink(path):
         raise OSError(errno.ELOOP, "is a symbolic link")
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            raise OSError(errno.EINVAL, "not a regular file")
+        mode = os.stat(path).st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise OSError(errno.EINVAL, "not a regular file")
+    return True
+
+
+def read_file(path: str) -> bytes | None:
+    """Read an existing file; only absence is treated as new content."""
+    if not regular_file_exists(path):
+        return None
+    try:
         with open(path, "rb") as handle:
             return handle.read()
     except FileNotFoundError:

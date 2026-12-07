@@ -1,0 +1,4 @@
+---
+minor_changes:
+  - write_files - add per-file force=false to create missing files without changing existing contents or attributes.
+  - slurp_files - add skip_missing to omit absent files and report their paths separately while retaining other failures.

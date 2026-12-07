@@ -26,6 +26,7 @@ description:
   - Files are processed in order; earlier changes are not rolled back on failure.
   - File contents are returned only in explicitly enabled diffs. Validators must not print confidential contents in stderr.
   - Only regular destination files are supported.
+  - With O(files[].force=false), existing files are skipped without reading contents or applying attributes.
 attributes:
   check_mode:
     description: Predict changes without replacing targets or creating backups. Validation writes a private temporary candidate.
@@ -95,6 +96,7 @@ from ansible_collections.jomrr.general.plugins.module_utils._batch_files import 
     converge_file,
     file_argument_spec,
     read_file,
+    regular_file_exists,
 )
 from ansible_collections.jomrr.general.plugins.module_utils._file_batch import (
     file_batch_module,
@@ -107,6 +109,7 @@ class FileItem(FileOptions):
     """Validated base64 input and its per-file settings."""
 
     content: str
+    force: bool
 
 
 def main() -> None:
@@ -117,6 +120,7 @@ def main() -> None:
             "content": {"type": "str", "required": True, "no_log": True},
             "acl": {"type": "list", "elements": "str"},
             "validate": {"type": "str", "default": ""},
+            "force": {"type": "bool", "default": True},
         },
         mutually_exclusive=[["mode", "acl"]],
     )
@@ -126,14 +130,16 @@ def main() -> None:
     for item in cast(list[FileItem], module.params["files"]):
         path = item["path"] = os.path.abspath(item["path"])
         try:
-            data = base64.b64decode(item["content"], validate=True)
-        except (binascii.Error, ValueError):
-            module.fail_json(
-                msg=f"{path}: invalid base64 content",
-                paths=changed,
-                changed=bool(changed),
-            )
-        try:
+            if not item["force"] and regular_file_exists(path):
+                continue
+            try:
+                data = base64.b64decode(item["content"], validate=True)
+            except (binascii.Error, ValueError):
+                module.fail_json(
+                    msg=f"{path}: invalid base64 content",
+                    paths=changed,
+                    changed=bool(changed),
+                )
             result = converge_file(module, item, path, read_file(path), data)
             if result.changed:
                 changed.append(path)
