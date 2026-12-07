@@ -1,8 +1,24 @@
 ===============================
-jomrr.general 1.4 Release Notes
+jomrr.general 1.5 Release Notes
 ===============================
 
 .. contents:: Topics
+
+v1.5.0
+======
+
+Minor Changes
+-------------
+
+- ini_files - manage multiple INI options and files in one call with backups, check mode and per-file diffs.
+- slurp_files - add skip_missing to omit absent files and report their paths separately while retaining other failures.
+- write_files - add per-file force=false to create missing files without changing existing contents or attributes.
+- write_files - add per-file timestamped backups and candidate validation, including validation in check mode.
+
+New Modules
+-----------
+
+- ini_files - Set multiple INI options in multiple files in one call
 
 v1.4.0
 ======

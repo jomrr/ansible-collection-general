@@ -1,4 +1,0 @@
----
-minor_changes:
-  - write_files - add per-file timestamped backups and candidate validation, including validation in check mode.
-  - ini_files - manage multiple INI options and files in one call with backups, check mode and per-file diffs.
