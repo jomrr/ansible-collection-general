@@ -39,6 +39,7 @@ class AccessACL:
     text: str
     executable: str
     changed: bool
+    before: str
 
     def apply(self, module: AnsibleModule, path: str) -> None:
         """Replace all access entries, including removal of unspecified entries."""
@@ -69,6 +70,7 @@ def prepare_access_acl(
     command = [setfacl, "--test", "--set-file=-", "--", target]
     desired = _run(module, command, text)
     changed = True
+    current = ""
     if exists:
         current = _run(
             module,
@@ -85,4 +87,4 @@ def prepare_access_acl(
         # Comparing native previews handles entry ordering, user names versus
         # IDs, and explicit masks without parsing setfacl's output format.
         changed = desired != _run(module, command, current)
-    return AccessACL(text, setfacl, changed)
+    return AccessACL(text, setfacl, changed, current)

@@ -1,0 +1,127 @@
+---
+- name: Prepare mixed file contents without diff opt-in
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/public.conf"
+        content: "{{ 'public-before\n' | b64encode }}"
+      - path: "{{ batch_write_directory.path }}/unchanged.conf"
+        content: "{{ 'unchanged\n' | b64encode }}"
+      - path: "{{ batch_write_directory.path }}/attributes.conf"
+        content: "{{ 'attributes-only\n' | b64encode }}"
+        mode: '0600'
+      - path: "{{ batch_write_directory.path }}/binary.dat"
+        content: /29sZA==
+      - path: "{{ batch_write_directory.path }}/private.conf"
+        content: "{{ 'private-before-secret\n' | b64encode }}"
+      - path: "{{ batch_write_directory.path }}/acl.conf"
+        content: "{{ 'acl-only\n' | b64encode }}"
+        acl: ["user::rw-", "group::---", "other::---"]
+  diff: true
+  register: batch_diff_setup
+
+- name: Inspect original attributes
+  ansible.builtin.stat:
+    path: "{{ batch_write_directory.path }}/attributes.conf"
+  register: batch_diff_before
+
+- name: Write mixed file contents with per-file diff opt-in
+  jomrr.general.write_files:
+    files: &diff_files
+      - path: "{{ batch_write_directory.path }}/public.conf"
+        content: "{{ 'public-after\n' | b64encode }}"
+        diff: true
+      - path: "{{ batch_write_directory.path }}/new.conf"
+        content: "{{ 'new-public-file\n' | b64encode }}"
+        mode: '0640'
+        diff: true
+      - path: "{{ batch_write_directory.path }}/unchanged.conf"
+        content: "{{ 'unchanged\n' | b64encode }}"
+        diff: true
+      - path: "{{ batch_write_directory.path }}/attributes.conf"
+        content: "{{ 'attributes-only\n' | b64encode }}"
+        mode: '0640'
+        owner: "{{ (batch_diff_before.stat.uid == 0) | ternary(65534, batch_diff_before.stat.uid) }}"
+        group: "{{ (batch_diff_before.stat.gid == 0) | ternary(65534, batch_diff_before.stat.gid) }}"
+        diff: true
+      - path: "{{ batch_write_directory.path }}/binary.dat"
+        content: /25ldw==
+        diff: true
+      - path: "{{ batch_write_directory.path }}/private.conf"
+        content: "{{ 'private-after-secret\n' | b64encode }}"
+      - path: "{{ batch_write_directory.path }}/acl.conf"
+        content: "{{ 'acl-only\n' | b64encode }}"
+        acl: ["user::rw-", "user:12345:r--", "group::---", "mask::r--", "other::---"]
+        diff: true
+  check_mode: "{{ batch_diff_check }}"
+  diff: true
+  register: batch_diff_result
+
+- name: Verify content and attribute diffs and protected output
+  ansible.builtin.assert:
+    that:
+      - batch_diff_setup.diff is not defined
+      - batch_diff_result.changed
+      - batch_diff_result.diff | length == 6
+      - "'public-before' in (batch_diff_result.diff | to_json)"
+      - "'public-after' in (batch_diff_result.diff | to_json)"
+      - "'new-public-file' in (batch_diff_result.diff | to_json)"
+      - "'binary content changes' in (batch_diff_result.diff | to_json)"
+      - "'unchanged.conf' not in (batch_diff_result.diff | to_json)"
+      - "'attributes-only' not in (batch_diff_result.diff | to_json)"
+      - "'acl-only' not in (batch_diff_result.diff | to_json)"
+      - "'private-before-secret' not in (batch_diff_result | to_json)"
+      - "'private-after-secret' not in (batch_diff_result | to_json)"
+      - batch_diff_attributes.before.mode == '0600'
+      - batch_diff_attributes.after.mode == '0640'
+      - batch_diff_acl.before.acl == ['user::rw-', 'group::---', 'other::---']
+      - "'user:12345:r--' in batch_diff_acl.after.acl"
+  vars:
+    batch_diff_attributes: >-
+      {{ batch_diff_result.diff | selectattr('after_header', 'defined') |
+         selectattr('after_header', 'equalto', batch_write_directory.path + '/attributes.conf (file attributes)') | first }}
+    batch_diff_acl: >-
+      {{ batch_diff_result.diff | selectattr('after_header', 'defined') |
+         selectattr('after_header', 'equalto', batch_write_directory.path + '/acl.conf (file attributes)') | first }}
+
+- name: Read public content after the diff operation
+  ansible.builtin.slurp:
+    src: "{{ batch_write_directory.path }}/public.conf"
+  register: batch_diff_public
+
+- name: Inspect new destination after the diff operation
+  ansible.builtin.stat:
+    path: "{{ batch_write_directory.path }}/new.conf"
+  register: batch_diff_new
+
+- name: Inspect attributes after the diff operation
+  ansible.builtin.stat:
+    path: "{{ batch_write_directory.path }}/attributes.conf"
+  register: batch_diff_after
+
+- name: Read ACL after the diff operation
+  ansible.builtin.command:
+    argv: [getfacl, '-cpn', "{{ batch_write_directory.path }}/acl.conf"]
+  changed_when: false
+  register: batch_diff_acl_after
+
+- name: Verify check mode predictions and applied changes independently
+  ansible.builtin.assert:
+    that:
+      - (batch_diff_public.content | b64decode) == ('public-before\n' if batch_diff_check else 'public-after\n')
+      - batch_diff_new.stat.exists == (not batch_diff_check)
+      - batch_diff_after.stat.mode == ('0600' if batch_diff_check else '0640')
+      - "('user:12345:r--' in batch_diff_acl_after.stdout) == (not batch_diff_check)"
+
+- name: Repeat the converged diff batch
+  jomrr.general.write_files:
+    files: *diff_files
+  diff: true
+  register: batch_diff_repeated
+  when: not batch_diff_check
+
+- name: Verify unchanged files produce no diff
+  ansible.builtin.assert:
+    that:
+      - not batch_diff_repeated.changed
+      - batch_diff_repeated.diff is not defined
+  when: not batch_diff_check

@@ -5,61 +5,20 @@
 
 from __future__ import annotations
 
-import base64
 import errno
-import json
 import os
-import shutil
 import stat
-import tempfile
-import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.jomrr.general.plugins.modules import slurp_files, write_files
+from ansible_collections.jomrr.general.tests.unit.file_helpers import FileModuleTestCase
 from ansible_collections.jomrr.general.tests.unit.repo_helpers import run_module
 
 
-class BatchFileTests(unittest.TestCase):
+class BatchFileTests(FileModuleTestCase):
     """Check byte preservation, optional attributes, predictions and safe failures."""
-
-    def setUp(self) -> None:
-        self.directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.directory)
-        self.path = self.directory / "certificate.der"
-        self.data = b"\x30\x82\x00\xff\x80\x00batch-file-secret\r\n"
-        self.encoded = base64.b64encode(self.data).decode("ascii")
-
-    def write(self, **options: object) -> dict[str, object]:
-        """Invoke one item with optional attributes through the module boundary."""
-        check = options.pop("check", False)
-        return run_module(
-            write_files.main,
-            {
-                "files": [{"path": str(self.path), "content": self.encoded, **options}],
-                "_ansible_check_mode": check,
-            },
-        )
-
-    def assert_redacted(self, result: dict[str, object], value: str = "") -> None:
-        """Check public results, excluding Ansible's private transport metadata."""
-        output = json.dumps(
-            {
-                key: result.get(key)
-                for key in (
-                    "msg",
-                    "exception",
-                    "invocation",
-                    "diff",
-                    "content",
-                    "paths",
-                )
-            }
-        )
-        for secret in (self.encoded, "batch-file-secret", value):
-            if secret:
-                self.assertNotIn(secret, output)
 
     def test_slurp_binary_empty_and_check_mode(self) -> None:
         """Reading and check mode return the same complete mapping without changes."""

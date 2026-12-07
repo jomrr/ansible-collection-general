@@ -23,7 +23,8 @@ description:
   - Destination symbolic links are rejected; links in parent directories are allowed.
   - Relative paths are made absolute.
   - Files are processed in order; earlier changes are not rolled back on failure.
-  - Contents are excluded from results, errors and diffs.
+  - File contents are returned only in explicitly enabled diffs, never in errors.
+  - Only regular destination files are supported.
 options:
   files:
     description: Files to write on the managed host.
@@ -39,6 +40,15 @@ options:
         description: Base64-encoded bytes. This value is masked in module diagnostics.
         type: str
         required: true
+      diff:
+        description:
+          - Include content and enforced attribute changes when the task runs in diff mode.
+          - Disabled by default. Never enable this for confidential files; both old
+            and new contents can be exposed in output and registered results.
+          - Invalid UTF-8 content is reported as a binary change without displaying bytes.
+        type: bool
+        default: false
+        version_added: 1.4.0
       mode:
         description:
           - Optional permissions, as a quoted octal value such as C('0640') or
@@ -71,13 +81,21 @@ attributes:
     description: Predict content and attribute changes without writing files.
     support: full
   diff_mode:
-    description: Diffs are omitted to protect file contents.
-    support: none
+    description: Only files with O(files[].diff=true) produce diffs; other files remain protected.
+    support: partial
 author:
   - Jonas Mauer (@jomrr)
 """
 
 EXAMPLES = r"""
+- name: Write public configuration with optional diff output
+  jomrr.general.write_files:
+    files:
+      - path: /etc/example/app.conf
+        content: "{{ public_configuration | b64encode }}"
+        mode: '0644'
+        diff: true
+
 - name: Write certificates in one call
   jomrr.general.write_files:
     files:
@@ -130,10 +148,75 @@ class FileItem(TypedDict):
 
     path: str
     content: str
+    diff: bool
     mode: object
     acl: list[str] | None
     owner: str | None
     group: str | None
+
+
+class AttributeState(TypedDict, total=False):
+    """Filesystem properties represented by an Ansible attribute diff."""
+
+    path: str
+    state: str
+    mode: object
+    owner: str | int
+    group: str | int
+    acl: list[str]
+
+
+class AttributeDiff(TypedDict):
+    """Ansible's structured before/after attribute representation."""
+
+    before: AttributeState
+    after: AttributeState
+    before_header: str
+    after_header: str
+
+
+class FileDiff(TypedDict, total=False):
+    """Ansible diff entry containing text, attributes or a binary-change notice."""
+
+    before: str | AttributeState
+    after: str | AttributeState
+    before_header: str
+    after_header: str
+    prepared: str
+
+
+def _content_diff(path: str, before: bytes | None, after: bytes) -> FileDiff:
+    """Decode only explicitly opted-in contents, never partial binary content."""
+    try:
+        return FileDiff(
+            before=(before or b"").decode("utf-8"),
+            after=after.decode("utf-8"),
+            before_header=path,
+            after_header=path,
+        )
+    except UnicodeDecodeError:
+        return FileDiff(prepared=f"{path}: binary content changes\n")
+
+
+def _attribute_diff(path: str, item: FileItem, exists: bool) -> AttributeDiff:
+    """For a new file, describe requested attributes instead of staging permissions."""
+    before = AttributeState(path=path)
+    after = AttributeState(path=path)
+    if not exists:
+        before["state"] = "absent"
+        after["state"] = "file"
+        if item["mode"] is not None:
+            after["mode"] = item["mode"]
+        if item["owner"] is not None:
+            after["owner"] = item["owner"]
+        if item["group"] is not None:
+            after["group"] = item["group"]
+    return AttributeDiff(
+        before=before,
+        after=after,
+        before_header=f"{path} (file attributes)",
+        after_header=f"{path} (file attributes)",
+    )
 
 
 def _current(path: str) -> bytes | None:
@@ -141,6 +224,8 @@ def _current(path: str) -> bytes | None:
     if os.path.islink(path):
         raise OSError(errno.ELOOP, "is a symbolic link")
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
         with open(path, "rb") as handle:
             return handle.read()
     except FileNotFoundError:
@@ -177,10 +262,48 @@ def _write(
     return resolved_mode
 
 
-def _converge(module: AnsibleModule, item: FileItem, path: str, data: bytes) -> bool:
-    """Compare contents and apply only explicitly supplied filesystem attributes."""
+def _attributes(
+    module: AnsibleModule,
+    item: FileItem,
+    path: str,
+    mode: object,
+    diff: AttributeDiff | None,
+) -> bool:
+    """Apply explicit attributes and let Ansible populate their diff."""
+    attributes = {
+        key: value
+        for key, value in {
+            "mode": mode,
+            "owner": item["owner"],
+            "group": item["group"],
+        }.items()
+        if value is not None
+    }
+    if not attributes:
+        return False
+    file_args = cast(
+        Callable[..., dict[str, object]], module.load_file_common_arguments
+    )({"path": path, **attributes})
+    return cast(Callable[..., bool], module.set_fs_attributes_if_different)(
+        file_args, False, diff=diff
+    )
+
+
+def _converge(
+    module: AnsibleModule, item: FileItem, path: str, data: bytes
+) -> tuple[bool, list[FileDiff]]:
+    """Converge one file and collect only its explicitly enabled diffs."""
     before = _current(path)
     changed = before != data
+    diffs: list[FileDiff] = []
+    # _diff is Ansible's documented module interface for task-level diff mode.
+    attributes_diff = (
+        _attribute_diff(path, item, before is not None)
+        if getattr(module, "_diff", False) and item["diff"]
+        else None
+    )
+    if attributes_diff is not None and changed:
+        diffs.append(_content_diff(path, before, data))
     mode = item["mode"]
     if before is None:
         os.stat(os.path.dirname(path))
@@ -194,27 +317,29 @@ def _converge(module: AnsibleModule, item: FileItem, path: str, data: bytes) -> 
         resolved_mode = _write(module, path, data, creation_mode)
         if resolved_mode is not None:
             mode = resolved_mode
-    attributes = {
-        key: value
-        for key, value in {
-            "mode": mode,
-            "owner": item["owner"],
-            "group": item["group"],
-        }.items()
-        if value is not None
-    }
-    if attributes:
-        file_args = cast(
-            Callable[..., dict[str, object]], module.load_file_common_arguments
-        )({"path": path, **attributes})
-        changed = cast(Callable[..., bool], module.set_fs_attributes_if_different)(
-            file_args, changed
-        )
+    changed |= _attributes(
+        module, item, path, mode, attributes_diff if before is not None else None
+    )
     if acl is not None and acl.changed:
+        if attributes_diff is not None:
+            attributes_diff["before"]["acl"] = acl.before.strip().splitlines()
+            attributes_diff["after"]["acl"] = acl.text.splitlines()
         if not module.check_mode:
             acl.apply(module, path)
         changed = True
-    return changed
+    if (
+        attributes_diff is not None
+        and attributes_diff["before"] != attributes_diff["after"]
+    ):
+        diffs.append(
+            FileDiff(
+                before=attributes_diff["before"],
+                after=attributes_diff["after"],
+                before_header=attributes_diff["before_header"],
+                after_header=attributes_diff["after_header"],
+            )
+        )
+    return changed, diffs
 
 
 def main() -> None:
@@ -229,6 +354,7 @@ def main() -> None:
                 "options": {
                     "path": {"type": "path", "required": True},
                     "content": {"type": "str", "required": True, "no_log": True},
+                    "diff": {"type": "bool", "default": False},
                     "mode": {"type": "raw"},
                     "acl": {"type": "list", "elements": "str"},
                     "owner": {"type": "str"},
@@ -239,6 +365,7 @@ def main() -> None:
         supports_check_mode=True,
     )
     changed: list[str] = []
+    diffs: list[FileDiff] = []
     for item in cast(list[FileItem], module.params["files"]):
         path = os.path.abspath(item["path"])
         try:
@@ -250,13 +377,17 @@ def main() -> None:
                 changed=bool(changed),
             )
         try:
-            if _converge(module, item, path, data):
+            file_changed, file_diffs = _converge(module, item, path, data)
+            if file_changed:
                 changed.append(path)
+            diffs.extend(file_diffs)
         except OSError as error:
             module.fail_json(
                 msg=f"{path}: {error.strerror}", paths=changed, changed=bool(changed)
             )
-    module.exit_json(changed=bool(changed), paths=changed)
+    module.exit_json(
+        changed=bool(changed), paths=changed, **({"diff": diffs} if diffs else {})
+    )
 
 
 if __name__ == "__main__":

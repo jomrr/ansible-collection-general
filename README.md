@@ -99,7 +99,12 @@ Writing rejects a symlink in the final path component; linked parent directories
 are allowed. Reading follows symlinks. Batches stop at the first error without
 rolling back earlier writes. File contents are held in memory.
 
-Write inputs are masked and content diffs are omitted. Use task-level `no_log: true`
+Write inputs are masked. Diffs are disabled by default for each file. Set
+`diff: true` on a file and run the task with `--diff` to show content and enforced
+attribute changes, including in check mode. Never enable this for confidential
+files: both old and new contents become visible. Invalid UTF-8 produces only a
+binary-change notice. Files without this opt-in remain protected in mixed batches.
+Use task-level `no_log: true`
 when reading confidential files, because the read result intentionally contains their contents.
 
 ## Package Repositories
