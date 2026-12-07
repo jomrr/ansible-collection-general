@@ -1,0 +1,148 @@
+---
+- name: Allocate INI batch test directory
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: general-ini
+  register: ini_directory
+
+- name: Exercise INI batch operations
+  vars:
+    ini_files:
+      - path: "{{ ini_directory.path }}/spaced.ini"
+        backup: true
+        options:
+          - {section: service, option: port, value: '8443'}
+          - {section: service, option: obsolete, state: absent}
+          - {section: added, option: enabled, value: 'yes'}
+      - path: "{{ ini_directory.path }}/compact.ini"
+        no_extra_spaces: true
+        options:
+          - {section: service, option: port, value: '8443'}
+          - {section: service, option: obsolete, state: absent}
+          - {section: added, option: enabled, value: 'yes'}
+      - path: "{{ ini_directory.path }}/new.ini"
+        mode: '0600'
+        diff: false
+        options:
+          - {section: client, option: endpoint, value: 'https://example.invalid'}
+  block:
+    - name: Seed unrelated INI content
+      ansible.builtin.copy:
+        dest: "{{ ini_directory.path }}/{{ item }}.ini"
+        mode: '0600'
+        content: |
+          # retained header
+          [service]
+          obsolete = old
+          keep = untouched
+
+          # retained comment
+          [other]
+          option = untouched
+      loop: [spaced, compact]
+
+    - name: Create reference options using community.general.ini_file
+      community.general.ini_file:
+        create: false
+        path: "{{ ini_directory.path }}/{{ item }}.ini"
+        section: service
+        option: port
+        value: '443'
+        no_extra_spaces: "{{ item == 'compact' }}"
+      loop: [spaced, compact]
+
+    - name: Verify identical batch declarations preserve reference files
+      jomrr.general.ini_files:
+        files:
+          - path: "{{ ini_directory.path }}/spaced.ini"
+            options: [{section: service, option: port, value: '443'}]
+          - path: "{{ ini_directory.path }}/compact.ini"
+            no_extra_spaces: true
+            options: [{section: service, option: port, value: '443'}]
+      register: ini_compatible
+      diff: true
+
+    - name: Read reference contents before prediction
+      jomrr.general.slurp_files:
+        paths:
+          - "{{ ini_directory.path }}/spaced.ini"
+          - "{{ ini_directory.path }}/compact.ini"
+      register: ini_before
+
+    - name: Predict changes across files
+      jomrr.general.ini_files:
+        files: "{{ ini_files }}"
+      check_mode: true
+      diff: true
+      register: ini_predicted
+
+    - name: Read files after prediction
+      jomrr.general.slurp_files:
+        paths:
+          - "{{ ini_directory.path }}/spaced.ini"
+          - "{{ ini_directory.path }}/compact.ini"
+      register: ini_after_prediction
+
+    - name: Inspect predicted new file
+      ansible.builtin.stat:
+        path: "{{ ini_directory.path }}/new.ini"
+      register: ini_absent
+
+    - name: Apply the predicted batch
+      jomrr.general.ini_files:
+        files: "{{ ini_files }}"
+      diff: true
+      register: ini_applied
+
+    - name: Repeat the batch
+      jomrr.general.ini_files:
+        files: "{{ ini_files }}"
+      diff: true
+      register: ini_repeated
+
+    - name: Check ini_file accepts the resulting options unchanged
+      community.general.ini_file:
+        create: false
+        path: "{{ ini_directory.path }}/{{ item.0 }}.ini"
+        no_extra_spaces: "{{ item.0 == 'compact' }}"
+        section: "{{ item.1.section }}"
+        option: "{{ item.1.option }}"
+        value: "{{ item.1.value | default(omit) }}"
+        state: "{{ item.1.state | default('present') }}"
+      loop: "{{ ['spaced', 'compact'] | product(ini_files[0].options) | list }}"
+      register: ini_reference_repeated
+
+    - name: Read backup and final contents
+      jomrr.general.slurp_files:
+        paths:
+          - "{{ ini_applied.backups[ini_directory.path ~ '/spaced.ini'] }}"
+          - "{{ ini_directory.path }}/spaced.ini"
+      register: ini_contents
+
+    - name: Assert reference compatibility, predictions and backups
+      ansible.builtin.assert:
+        that:
+          - not ini_compatible.changed
+          - ini_compatible.diff is not defined
+          - ini_before.content == ini_after_prediction.content
+          - not ini_absent.stat.exists
+          - ini_predicted.backups is not defined
+          - ini_predicted.paths == ini_applied.paths
+          - ini_predicted.options == ini_applied.options
+          - ini_predicted.diff == ini_applied.diff
+          - ini_applied.paths | length == 3
+          - ini_applied.options[ini_directory.path ~ '/spaced.ini'] | length == 3
+          - ini_applied.diff | length == 2
+          - "'https://example.invalid' not in (ini_applied.diff | string)"
+          - ini_contents.content[ini_applied.backups[ini_directory.path ~ '/spaced.ini']] == ini_before.content[ini_directory.path ~ '/spaced.ini']
+          - "'# retained comment' in (ini_contents.content[ini_directory.path ~ '/spaced.ini'] | b64decode)"
+          - "'keep = untouched' in (ini_contents.content[ini_directory.path ~ '/spaced.ini'] | b64decode)"
+          - not ini_repeated.changed
+          - ini_repeated.diff is not defined
+          - ini_repeated.backups is not defined
+          - not ini_reference_repeated.changed
+  always:
+    - name: Remove INI test directory
+      ansible.builtin.file:
+        path: "{{ ini_directory.path }}"
+        state: absent

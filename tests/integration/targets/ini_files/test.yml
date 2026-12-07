@@ -1,0 +1,7 @@
+---
+- name: Test batch INI files against community.general.ini_file
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Exercise INI batch operations
+      ansible.builtin.import_tasks: tasks/main.yml

@@ -10,6 +10,9 @@
     - name: Check the installed batch-write module
       ansible.builtin.import_tasks: targets/write_files/tasks/main.yml
 
+    - name: Check the installed INI batch module
+      ansible.builtin.import_tasks: targets/ini_files/tasks/main.yml
+
     - name: Check the MAC module
       ansible.builtin.import_tasks: targets/mac/tasks/main.yml
 

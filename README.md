@@ -11,8 +11,8 @@ Ansible collection with general modules and plugins.
 ## Purpose
 
 Manage selected APT and RPM package repositories while retaining unspecified
-settings, transfer batches of files between hosts, and generate reproducible MAC
-addresses for virtual machines from stable host names.
+settings, manage INI options and transfer files in batches, and generate
+reproducible MAC addresses for virtual machines from stable host names.
 
 ## Requirements
 
@@ -23,8 +23,8 @@ addresses for virtual machines from stable host names.
   use the same file format.
 - The repo filter runs on the controller; it and the MAC plugins need no
   additional Python packages.
-- slurp_files and write_files use Python's standard library and Ansible on the
-  managed host.
+- slurp_files, write_files and ini_files use Python's standard library and
+  Ansible on the managed host.
 - write_files additionally requires getfacl and setfacl when managing POSIX
   ACLs.
 
@@ -40,6 +40,7 @@ ansible-galaxy collection install jomrr.general
 
 | Name | idempotent | check_mode | Description |
 | ---- | ---------- | ---------- | ----------- |
+| [`jomrr.general.ini_files`](plugins/modules/ini_files.py) | True | yes | Set multiple INI options in multiple files in one call |
 | [`jomrr.general.mac`](plugins/modules/mac.py) | n/a (read) | yes | Generate deterministic MAC addresses from a name |
 | [`jomrr.general.repo_apt`](plugins/modules/repo_apt.py) | True | yes | Manage desired APT sources while preserving unspecified settings |
 | [`jomrr.general.repo_rpm`](plugins/modules/repo_rpm.py) | True | yes | Manage desired DNF and Zypper repository settings |
@@ -107,6 +108,50 @@ binary-change notice. Files without this opt-in remain protected in mixed batche
 Use task-level `no_log: true`
 when reading confidential files, because the read result intentionally contains their contents.
 
+Set `backup: true` per file to create an Ansible timestamped backup before replacing
+existing changed contents. The `backups` result maps original paths to their copies.
+New files, unchanged contents and check mode produce no backups.
+
+`validate: /usr/local/bin/check-config %s` checks a private temporary candidate
+before replacement and before backup creation. It runs only for changed contents,
+including in check mode, without a shell. The candidate already has the requested
+attributes. A failed validator leaves that destination untouched and reports its
+path, exit status and stderr; the validator must not print confidential contents
+in stderr. Use a read-only validator because it also runs in check mode.
+
+## Batch INI Options
+
+`jomrr.general.ini_files` edits several options in several files in one call.
+Each file is read once for comparison and replaced at most once. Unspecified
+options, comments and other sections are retained. The module follows
+`community.general.ini_file` for single values and exclusive option updates,
+including reuse of commented option lines and removal of duplicate options.
+
+```yaml
+jomrr.general.ini_files:
+  files:
+    - path: /etc/example/service.ini
+      backup: true
+      mode: '0640'
+      options:
+        - {section: server, option: port, value: '8443'}
+        - {section: server, option: obsolete, state: absent}
+    - path: /etc/example/client.ini
+      no_extra_spaces: true
+      options:
+        - {section: client, option: endpoint, value: 'https://example.org'}
+```
+
+`create` defaults to `true`; parent directories must exist. `no_extra_spaces`
+defaults to `false` (`option = value`); set it to `true` for `option=value`.
+Omit `section` to edit options before the first section. Values are single-line strings.
+With `--diff`, changes are shown by default; `diff: false` disables the diff for
+that file. Use task-level `no_log: true` when inputs contain secrets.
+
+Check mode predicts changes without writing or creating backups. Results include
+changed `paths`, changed `options` by path and any `backups`. Files are processed
+in order; a failure reports completed changes and does not roll them back.
+
 ## Package Repositories
 
 `jomrr.general.repo_apt` manages selected suites in a DEB822 `.sources` file.
@@ -153,7 +198,9 @@ with indices starting at zero. For example, the first address for
 Repository modules predict changes without writing managed files or refreshing
 repositories. MAC generation always returns unchanged. Repository file diffs are
 omitted because files may contain credentials. slurp_files reads without
-changes; write_files predicts content and attribute changes without writing.
+changes; write_files and ini_files predict content and attribute changes without
+replacing destinations. write_files validators run against private temporary
+candidates in check mode.
 
 ## Example Playbook
 

@@ -1,0 +1,72 @@
+---
+- name: Seed backup and validation test file
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/validated.conf"
+        content: "{{ 'original configuration' | b64encode }}"
+        mode: '0600'
+
+- name: Predict accepted replacement with backup enabled
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/validated.conf"
+        content: "{{ 'new configuration' | b64encode }}"
+        backup: true
+        validate: /bin/true %s
+  check_mode: true
+  register: batch_validation_check
+
+- name: Reject candidate without replacing destination
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/validated.conf"
+        content: "{{ 'rejected configuration' | b64encode }}"
+        mode: '0640'
+        backup: true
+        validate: /bin/false %s
+  register: batch_validation_rejected
+  failed_when: false
+
+- name: Inspect destination after failed validation
+  jomrr.general.slurp_files:
+    paths: ["{{ batch_write_directory.path }}/validated.conf"]
+  register: batch_validation_before
+
+- name: Apply accepted replacement and create backup
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/validated.conf"
+        content: "{{ 'new configuration' | b64encode }}"
+        backup: true
+        validate: /bin/true %s
+  register: batch_validation_applied
+
+- name: Do not run validator or create backup for unchanged contents
+  jomrr.general.write_files:
+    files:
+      - path: "{{ batch_write_directory.path }}/validated.conf"
+        content: "{{ 'new configuration' | b64encode }}"
+        backup: true
+        validate: /bin/false %s
+  register: batch_validation_repeated
+
+- name: Read the actual Ansible backup
+  jomrr.general.slurp_files:
+    paths: ["{{ batch_validation_applied.backups[batch_write_directory.path ~ '/validated.conf'] }}"]
+  register: batch_validation_backup
+
+- name: Assert validation and backup results
+  ansible.builtin.assert:
+    that:
+      - batch_validation_check.changed
+      - batch_validation_check.backups is not defined
+      - not batch_validation_rejected.changed
+      - "'validation failed (rc=1)' in batch_validation_rejected.msg"
+      - batch_validation_rejected.backups is not defined
+      - batch_validation_before.content[batch_write_directory.path ~ '/validated.conf'] == ('original configuration' | b64encode)
+      - batch_validation_applied.changed
+      - >-
+        batch_validation_backup.content[batch_validation_applied.backups[batch_write_directory.path ~ '/validated.conf']]
+        == ('original configuration' | b64encode)
+      - not batch_validation_repeated.changed
+      - batch_validation_repeated.backups is not defined

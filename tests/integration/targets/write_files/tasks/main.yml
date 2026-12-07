@@ -158,6 +158,9 @@
             batch_write_link.msg == batch_write_directory.path + '/link: is a symbolic link'
     - name: Exercise complete POSIX access ACLs
       ansible.builtin.import_tasks: acl.yml
+
+    - name: Check backups and validation
+      ansible.builtin.import_tasks: validation.yml
     - name: Exercise mixed public and private diffs
       ansible.builtin.include_tasks: diff.yml
       loop: [true, false]

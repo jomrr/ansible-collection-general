@@ -13,6 +13,10 @@ import stat
 from typing import cast
 from unittest.mock import patch
 
+from ansible_collections.jomrr.general.plugins.module_utils._batch_files import (
+    AttributeDiff,
+    FileDiff,
+)
 from ansible_collections.jomrr.general.plugins.modules import write_files
 from ansible_collections.jomrr.general.tests.unit.file_helpers import FileModuleTestCase
 from ansible_collections.jomrr.general.tests.unit.repo_helpers import run_module
@@ -43,7 +47,7 @@ class FileDiffTests(FileModuleTestCase):
                         task_diff=True,
                         check=check,
                     )
-                    diffs = cast("list[write_files.FileDiff]", result.get("diff", []))
+                    diffs = cast("list[FileDiff]", result.get("diff", []))
                     self.assertEqual(result["changed"], before != after)
                     if before == after:
                         self.assertNotIn("diff", result)
@@ -91,7 +95,7 @@ class FileDiffTests(FileModuleTestCase):
                 owner=str(owner),
                 group=str(group),
             )
-            diffs = cast(list[write_files.AttributeDiff], result["diff"])
+            diffs = cast(list[AttributeDiff], result["diff"])
             self.assertEqual(len(diffs), 1)
             attributes = diffs[0]
             self.assertEqual(attributes["before"]["mode"], "0600")
@@ -127,7 +131,7 @@ class FileDiffTests(FileModuleTestCase):
                     "_ansible_diff": True,
                 },
             )
-            diffs = cast(list[write_files.FileDiff], result["diff"])
+            diffs = cast(list[FileDiff], result["diff"])
             self.assertEqual(diffs[0]["after"], "public new")
             self.assertEqual(len(diffs), 1)
             self.assert_redacted(result, "old protected text")
@@ -150,7 +154,8 @@ class FileDiffTests(FileModuleTestCase):
             self.path.unlink()
             self.path.write_bytes(self.data)
             with patch(
-                "ansible_collections.jomrr.general.plugins.modules.write_files.open",
+                "ansible_collections.jomrr.general.plugins.module_utils."
+                "_batch_files.open",
                 side_effect=PermissionError(errno.EACCES, os.strerror(errno.EACCES)),
                 create=True,
             ):
